@@ -262,6 +262,9 @@ int OpticalCore::authenticateDown() {
             mNotify->notifyAuthResult(0, mGroupId, token);
         }
     }
+    if (fingerId > 0) {
+        setWorkMode(WorkMode::Idle);
+    }
     mContext->perf().mark("result");
 
     authenticateFinish();
