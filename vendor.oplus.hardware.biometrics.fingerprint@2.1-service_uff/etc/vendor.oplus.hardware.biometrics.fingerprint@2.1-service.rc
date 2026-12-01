@@ -6,6 +6,7 @@ service fps_hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-ser
     class late_start
     user system
     group system input uhid
+    capabilities SYS_NICE
     task_profiles ProcessCapacityHigh MaxPerformance
 
 on boot
