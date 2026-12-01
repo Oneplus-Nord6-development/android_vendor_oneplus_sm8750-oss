@@ -13,10 +13,6 @@
 
 namespace android {
 namespace fingerprint {
-
-// JIIOV ultrasonic (under-display) specialisation. Reproduces
-// `android::UltraSonicCore` from the sm8750 vendor service: the capture and
-// enroll/authenticate sequence run when the touch driver reports a finger.
 class UltraSonicCore : public IFingerprintCore {
   public:
     explicit UltraSonicCore(HalContext* context);
@@ -31,10 +27,7 @@ class UltraSonicCore : public IFingerprintCore {
     int setWorkMode(WorkMode mode) override;
 
   private:
-    // Sends the TA authenticate-start before a touch. The ultrasonic core sends
-    // it from the touch path; this only records the screen state.
     int authenticateStart();
-    // Ends a failed operation and releases the touch path.
     int abortEnroll(int ret);
     int abortAuth(int ret);
     void releaseTouch();

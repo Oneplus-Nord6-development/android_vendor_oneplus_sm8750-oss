@@ -13,7 +13,6 @@
 
 namespace android {
 namespace fingerprint {
-
 namespace {
 constexpr char kPerfProperty[] = "persist.vendor.fingerprint.perf";
 
@@ -91,9 +90,6 @@ void PerfTrace::mark(const char* stage) {
     const uint64_t durationUs = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(now - mLast).count());
     if (std::strcmp(stage, "result") == 0) {
-        // The authentication result is published before AuthenticateFinish.
-        // Keep its own cumulative timestamp so the line shows the latency the
-        // framework actually sees, while total_us still covers the cleanup.
         mResultUs = static_cast<uint64_t>(
                 std::chrono::duration_cast<std::chrono::microseconds>(now - mStart).count());
     }

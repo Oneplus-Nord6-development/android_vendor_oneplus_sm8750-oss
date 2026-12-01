@@ -8,7 +8,6 @@
 
 namespace android {
 namespace fingerprint {
-
 void FingerprintNotify::emit(const FingerprintMsg& message) {
     if (mCallback) {
         mCallback(message);

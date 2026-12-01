@@ -15,7 +15,6 @@
 
 namespace android {
 namespace fingerprint {
-
 std::string_view taNameToString(TaName name) {
     switch (name) {
         case TaName::UffSpi:
@@ -92,7 +91,6 @@ int FpCa::sendCommand(std::span<uint8_t> buffer) {
         return 0x2784;
     }
 
-    // Fill the header fields owned by the transport layer.
     struct timeval tv = {};
     gettimeofday(&tv, nullptr);
     struct tm tm = {};

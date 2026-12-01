@@ -22,27 +22,18 @@
 
 namespace android {
 namespace fingerprint {
-
 namespace {
-
-// Size of the shared command/response header exchanged with the TA.
 constexpr uint32_t kSharedHeaderSize = 0x40;
-// The vendor starts every UFF TA with an 0x80-byte shared buffer even though a
-// command only uses the first 0x40 bytes.
 constexpr uint32_t kStartBufferSize = 0x80;
-// Offset of the TA status word inside the shared header.
 constexpr uint32_t kSharedStatusOffset = 0x10;
-// Offset reported to the driver for the attached dma-buf.
 constexpr uint32_t kCmdBufOffset = 4;
 
-// keymaster64 TA request that yields the fingerprint HMAC key.
 constexpr uint32_t kKeymasterCmd = 0x205;
 constexpr uint32_t kKeymasterSub = 0x2;
 constexpr uint32_t kKeymasterRespSize = 0x100;
 constexpr char kKeymasterTa[] = "keymaster64";
 constexpr char kKeymasterPath[] = "odm/vendor/firmware";
 
-// QSEECom dma-buf heap, as registered by the Qualcomm securemsm kernel driver.
 constexpr char kQseecomHeapName[] = "qcom,qseecom";
 constexpr uint32_t kPageSize = 4096;
 
@@ -84,12 +75,6 @@ void freeDmaBuf(int fd, void* map, size_t size) {
     }
 }
 
-// The TA writes its own log into the payload buffer right past the command.
-// The vendor service prints those lines after every successful send, dropping
-// the debug and verbose levels; they carry the TA's diagnostics, so they are
-// the first thing to read when a command is rejected. On the success path they
-// are a logd write per line in the middle of a capture sequence, so they are
-// opt-in there and always printed for a failed status.
 bool taLogEnabled() {
     static const bool enabled =
             ::android::base::GetBoolProperty("persist.vendor.fingerprint.talog", false);
@@ -131,9 +116,6 @@ int QseeCa::doStartTa(TaName name) {
         LOG(ERROR) << "QseeCa: invalid TA index " << static_cast<int>(name);
         return -1;
     }
-    // A table entry carries a primary and an optional secondary image. The
-    // vendor starts the primary first and falls back to the secondary when the
-    // primary is not signed for this device (QseeCa::startTaByPath).
     for (const std::string_view candidate : {ta, taAltNameToString(name)}) {
         if (candidate.empty()) {
             continue;
@@ -189,14 +171,9 @@ int QseeCa::doSendCommand(std::span<uint8_t> buffer) {
         return -1;
     }
 
-    // The command buffer carries the TA log buffer length at offset 0x1c; the
-    // TA requires a dma-buf large enough for header + payload.
     const uint32_t extra = readU32(buffer.data() + 0x1c);
     const uint32_t length = static_cast<uint32_t>(buffer.size());
     const uint32_t total = extra + length;
-    // The TA writes its response and log past the command itself, so the buffer
-    // is rounded up to a page the way the vendor's allocator does. An
-    // exact-size buffer is rejected by the TEE once the response outgrows it.
     const uint32_t allocated = alignPage(total);
 
     std::lock_guard<std::mutex> lock(mMutex);
@@ -204,10 +181,6 @@ int QseeCa::doSendCommand(std::span<uint8_t> buffer) {
         LOG(ERROR) << "QseeCa: payload dma-buf allocation failed";
         return -1;
     }
-    // The command itself is already zeroed. Only the first byte of the TA log
-    // area needs clearing: the TA writes a NUL-terminated log there, and
-    // dumpTaLog must not walk into the previous command's text when this one
-    // logs nothing.
     auto* payload = static_cast<uint8_t*>(mPayloadMap);
     memcpy(payload, buffer.data(), length);
     if (extra > 0) {
@@ -248,8 +221,6 @@ int QseeCa::doSendCommand(std::span<uint8_t> buffer) {
 }
 
 int QseeCa::sendHmacKeyToFpta() {
-    // Obtain the fingerprint HMAC key from the keymaster TA, then forward it to
-    // the fingerprint TA (cmd 0x7e4).
     qsee::QSEECom_handle* keymasterHandle = nullptr;
     if (QSEECom_start_app(&keymasterHandle, kKeymasterPath, kKeymasterTa, kKeymasterRespSize) != 0) {
         LOG(ERROR) << "QseeCa: cannot start keymaster TA";
@@ -270,10 +241,6 @@ int QseeCa::sendHmacKeyToFpta() {
     const uint32_t keyLength = readU32(keymasterResp.data() + 8);
     LOG(INFO) << "QseeCa: keymaster HMAC key offset=" << keyOffset << " len=" << keyLength;
 
-    // The keymaster response is sent in place as the TA command payload: the
-    // 0x100-byte response lives at command offset 0x30, so the key (at
-    // resp + key_offset) lands at command offset 0x30 + key_offset. The command
-    // bypasses the normal framing, setting cmd_len explicitly.
     std::array<uint8_t, 0x130> buffer = {};
     writeU32(buffer.data(), kModuleFingerprint);
     writeU32(buffer.data() + 4, static_cast<uint32_t>(TaCmd::HmacKey));

@@ -15,12 +15,6 @@
 
 namespace android {
 namespace fingerprint {
-
-/*
- * Internal event produced by FingerprintNotify and consumed by the AIDL
- * session. It never crosses the binder boundary, so it is a plain aggregate
- * rather than a wire-exact layout.
- */
 struct FingerprintMsg {
     static constexpr int32_t kTypeAcquired = 1;
     static constexpr int32_t kTypeEnroll = 3;
@@ -29,7 +23,6 @@ struct FingerprintMsg {
     static constexpr int32_t kTypeInteractionDetected = 15;
     static constexpr int32_t kTypeError = -1;
 
-    // android.hardware.biometrics.fingerprint.Error values.
     static constexpr int32_t kErrorUnableToProcess = 2;
     static constexpr int32_t kErrorCanceled = 5;
 
@@ -41,8 +34,6 @@ struct FingerprintMsg {
     std::array<uint8_t, kHwAuthTokenSize> token = {};
 };
 
-// Translates TA results into FingerprintMsg events and hands them to the
-// registered callback.
 class FingerprintNotify {
   public:
     using Callback = std::function<void(const FingerprintMsg&)>;
@@ -54,17 +45,11 @@ class FingerprintNotify {
     void notifyEnrollResult(uint32_t fid, uint32_t gid, int32_t remaining);
     void notifyAuthResult(uint32_t fid, uint32_t gid,
                           const std::array<uint8_t, kHwAuthTokenSize>& token);
-    // Reports a touch from the keyguard's interaction-detect mode.
     void notifyInteractionDetected();
     void notifyRemove(uint32_t gid, uint32_t fid, uint32_t remaining);
 
-    // Reports a failure to the framework. Takes an
-    // android.hardware.biometrics.fingerprint.Error value; without it a failed
-    // capture leaves the client waiting until its watchdog fires.
     void notifyError(int32_t error);
 
-    // Maps a raw capture result code to a fingerprint_acquired_info value and
-    // emits the corresponding notification.
     void checkAcquiredInfo(int32_t code);
 
   private:

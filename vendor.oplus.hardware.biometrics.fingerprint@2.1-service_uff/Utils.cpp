@@ -15,14 +15,7 @@
 
 namespace android {
 namespace fingerprint {
-
 namespace {
-/*
- * The proprietary service ran with BiometricsFingerprintShim interposed, which
- * overrode __system_property_get()/property_get() process-wide and forced these
- * three reads. The TA base configuration embeds ro.boot.vbmeta.device_state, so
- * the TA has to see the same boot state it saw there.
- */
 constexpr std::pair<std::string_view, std::string_view> kForcedProperties[] = {
         {"ro.boot.vbmeta.device_state", "unlocked"},
         {"ro.boot.verifiedbootstate", "orange"},
@@ -48,7 +41,6 @@ bool Utils::setProperty(const std::string& key, const std::string& value) {
 }
 
 bool Utils::isFtmMode() {
-    // `sys.oplus_ftm_mode` is set by the bootloader on factory test units.
     return getPropertyInt("sys.oplus_ftm_mode", 0) != 0;
 }
 

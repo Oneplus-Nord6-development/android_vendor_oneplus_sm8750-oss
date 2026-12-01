@@ -22,11 +22,8 @@
 
 namespace android {
 namespace fingerprint {
-
 class HalContext;
 
-// AIDL session. Implements android.hardware.biometrics.fingerprint.ISession
-// (v3) on top of IFingerprintCore. Reproduces `BiometricsFpSession`.
 class BiometricsFpSession
     : public aidl::android::hardware::biometrics::fingerprint::BnSession {
   public:
@@ -88,13 +85,7 @@ class BiometricsFpSession
             std::shared_ptr<ICancellationSignal>* out);
     void notify(const FingerprintMsg& message);
     void dispatchTouch(bool down);
-    // Enables normal-touch fingerprint reporting for the operation. The HBP
-    // low-power path is armed once when the HAL starts and stays armed, so this
-    // only controls the screen-on report bit.
     void setTouchReport(bool enable);
-    // Binds this session's user database in the TA. One TA is shared by every
-    // user's session, so this runs when the session is created; the framework
-    // serializes sessions, as the vendor's createSession does.
     int bindGroup();
 
     HalContext* mContext = nullptr;
@@ -106,9 +97,6 @@ class BiometricsFpSession
     int64_t mAuthenticatorId = 0;
     bool mClosed = false;
     bool mIgnoreDisplayTouches = false;
-    // Cleared when the framework cancels an operation. The worker may still be
-    // unwinding in the TA; late result callbacks from that operation must not
-    // land on the operation the acknowledgement unblocked.
     std::atomic<bool> mAcceptNotifications{false};
 };
 

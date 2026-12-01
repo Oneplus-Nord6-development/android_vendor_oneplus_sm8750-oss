@@ -9,32 +9,11 @@
 #include <cstddef>
 #include <cstdint>
 
-/*
- * Fingerprint trusted-application (TA) wire protocol for the OPLUS sm8750
- * UFF HAL (OnePlus 13 / volkswagen).
- *
- * Every request is a single buffer built by the HAL. The first 0x30 bytes are a
- * fixed header; command parameters start at offset 0x30. Field offsets and
- * command ids were recovered from the vendor service (see README.md).
- *
- *   +0x00 u32 module      2 = fingerprint TA
- *   +0x04 u32 cmd         see TaCmd
- *   +0x08 u32              reserved
- *   +0x0c u32              reserved
- *   +0x10 u64 timestamp   ms since local midnight (filled by FpCa)
- *   +0x18 u32 cmd_len     buffer length (filled by FpCa)
- *   +0x1c u32 extra_len   TA log buffer size (filled by FpCa)
- *   +0x20 u32[4]          command specific
- *   +0x30 ...             command parameters
- */
-
 namespace android {
 namespace fingerprint {
-
 constexpr uint32_t kModuleFingerprint = 2;
 constexpr uint32_t kModuleCalibrate = 5;
 
-// Largest command buffer any TaCmd requires.
 constexpr size_t kMaxTaCommandSize = 0x240;
 
 enum class TaCmd : uint32_t {
@@ -65,8 +44,6 @@ enum class TaCmd : uint32_t {
     GetConfigField = 0x835,          // 2101
     EnrollFinish = 0x836,            // 2102
     SetTaLogLevel = 0x83e,           // 2110
-    // Ultrasonic (JIIOV) private commands. The 0x89x block configures the
-    // sensor engine around a capture; the plain flow only uses TouchStatus.
     TouchStatus = 0x89e,
     UltrasonicCbge = 0x89d,
     UltrasonicIrq = 0x89f,
@@ -78,16 +55,13 @@ enum class TaCmd : uint32_t {
     CalibrateWrite = 0x15,           // write calibration blob (module 5)
 };
 
-// Result codes returned by the TA in the capture response.
 enum class TaResult : int32_t {
     NeedRetry = 0x13ed,
     NeedRetry2 = 0x13ec,
 };
 
-// Status surfaced by the transport when a command could not be delivered.
 constexpr int32_t kTaSendFailed = 0x277e;
 
-// TA config field selectors used by TaCmd::GetConfigField.
 enum class TaConfigField : uint32_t {
     FpId = 0x0a,
     IconSize = 0x0b,

@@ -1,15 +1,6 @@
 // Copyright (C) 2026 The YAAP Project
 //
 // SPDX-License-Identifier: Apache-2.0
-//
-// Open-source reimplementation of the OPLUS under-display fingerprint HAL
-// (vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff) for the
-// sm8750 platform (OnePlus 13 / volkswagen).
-//
-// It implements android.hardware.biometrics.fingerprint.IFingerprint/default
-// (AIDL v3) and talks to the JIIOV ultrasonic sensor through
-// /dev/fingerprint_dev. The TEE is reached through the platform QSEECom API
-// (TZCom/Mink); see README.md.
 
 package {
     default_applicable_licenses: ["Android-Apache-2.0"],
@@ -48,7 +39,6 @@ cc_binary {
         "android.hardware.biometrics.fingerprint-V3-ndk",
         "android.hardware.biometrics.common-V3-ndk",
         "android.hardware.keymaster-V4-ndk",
-        // Platform QSEECom (TZCom/Mink) entry point, from the vendor partition.
         "//vendor/oneplus/sm8750-common:libQSEEComAPI",
         "libbase",
         "libbinder_ndk",

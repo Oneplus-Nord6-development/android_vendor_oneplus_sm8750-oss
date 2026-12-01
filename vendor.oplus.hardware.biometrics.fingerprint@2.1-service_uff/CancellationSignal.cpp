@@ -10,7 +10,6 @@
 
 namespace android {
 namespace fingerprint {
-
 CancellationSignal::CancellationSignal(std::function<void()> onCancel)
     : mOnCancel(std::move(onCancel)) {}
 

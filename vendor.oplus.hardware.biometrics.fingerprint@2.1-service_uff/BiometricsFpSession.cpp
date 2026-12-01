@@ -33,16 +33,9 @@ using aidl::android::hardware::keymaster::HardwareAuthenticatorType;
 
 namespace android {
 namespace fingerprint {
-
 namespace {
-// Per-user directory the TA keeps the fingerprint data in. The framework keeps
-// one active session per sensor, so a session binds this once when created.
 constexpr char kUserDataPathFormat[] = "/data/vendor_de/%d/fpdata";
 
-// The display driver exposes the panel's fingerprint type in this node. Bit 4
-// selects the local-HBM UI_READY timing: local-HBM panels post UI_READY when
-// the prompt overlay is configured, while global-HBM panels post it when the
-// pressed icon and whole-panel HBM turn on at touch time.
 constexpr char kFpTypePath[] = "/sys/kernel/oplus_display/fp_type";
 constexpr unsigned int kLocalHbmBit = 1u << 4;
 
@@ -63,11 +56,6 @@ bool panelUsesLocalHbm() {
     return localHbm;
 }
 
-// UI_READY reuse is only safe when the panel's HBM was already configured for
-// this operation. Local-HBM panels do that when the prompt overlay appears.
-// Global-HBM panels enable HBM with the fingerpress layer at touch time, so a
-// latch present before the touch is stale and would start the capture before
-// the panel is bright.
 bool shouldReuseUiready(DisplayState state) {
     switch (state) {
         case DisplayState::LOCKSCREEN:
@@ -82,13 +70,8 @@ bool shouldReuseUiready(DisplayState state) {
     return false;
 }
 
-// The TA takes the auth token in its own serialized form rather than the AIDL
-// one: a leading zero byte, the identifiers raw, the authenticator type and
-// timestamp byte swapped and the MAC last. Reproduced from the vendor session,
-// which builds the same buffer before sending its enroll command.
 std::array<uint8_t, kHwAuthTokenSize> toTaAuthToken(const HardwareAuthToken& hat) {
     std::array<uint8_t, kHwAuthTokenSize> token = {};
-    // token[0x00] stays zero and the MAC tail is zero-padded if short.
     memcpy(token.data() + 0x01, &hat.challenge, sizeof(hat.challenge));
     memcpy(token.data() + 0x09, &hat.userId, sizeof(hat.userId));
     memcpy(token.data() + 0x11, &hat.authenticatorId, sizeof(hat.authenticatorId));
@@ -103,9 +86,6 @@ std::array<uint8_t, kHwAuthTokenSize> toTaAuthToken(const HardwareAuthToken& hat
     return token;
 }
 
-// The auth result carries the packed hw_auth_token_t the TA generated. A
-// fingerprint token (type 2) is already host ordered; other types are byte
-// swapped, which is what the vendor session applies.
 HardwareAuthToken fromTaAuthToken(const std::array<uint8_t, kHwAuthTokenSize>& raw) {
     HardwareAuthToken hat = {};
     memcpy(&hat.challenge, raw.data() + 0x01, sizeof(hat.challenge));
@@ -174,10 +154,6 @@ int BiometricsFpSession::init() {
     if (mContext->notify() != nullptr) {
         mContext->notify()->setNotify([this](const FingerprintMsg& message) { notify(message); });
     }
-    // One TA serves every user's session, so bind this session's store here,
-    // at the point the vendor's createSession binds it. The framework keeps a
-    // single active session per sensor and replaces it on a user switch, so no
-    // later command has to rebind.
     if (bindGroup() != 0) {
         LOG(WARNING) << "BiometricsFpSession: cannot bind the database for user " << mUserId;
     }
@@ -190,15 +166,6 @@ BiometricsFpSession::makeCancellationSignal() {
         if (mContext == nullptr || mContext->core() == nullptr) {
             return;
         }
-        // The framework cancels the operation's signal when it aborts the
-        // operation — screen off, a higher-priority client, dismissal — and
-        // never closes the session in between, so this is where the operation
-        // ends. Stop accepting results from the operation, abort it in the TA,
-        // wake the worker if it is waiting for UI_READY and disable screen-on
-        // touch reporting. The low-power arm stays enabled. Acknowledge
-        // immediately; the next operation waits for the worker before it
-        // touches the TA, so cleanup does not delay the framework's
-        // screen-off/wake handoff.
         mAcceptNotifications = false;
         mContext->core()->setWorkMode(WorkMode::Idle);
         mContext->core()->cancel();
@@ -243,10 +210,6 @@ void BiometricsFpSession::notify(const FingerprintMsg& message) {
             mCallback->onInteractionDetected();
             break;
         case FingerprintMsg::kTypeError:
-            // A capture interrupted by the framework's cancel reports CANCELED
-            // here too, but the cancellation signal already acknowledged it.
-            // Forwarding it would deliver the error twice, and a late copy
-            // could land on the operation the acknowledgement unblocked.
             if (message.acquired != FingerprintMsg::kErrorCanceled) {
                 mCallback->onError(static_cast<Error>(message.acquired), 0);
             }
@@ -268,9 +231,6 @@ void BiometricsFpSession::dispatchTouch(bool down) {
 }
 
 void BiometricsFpSession::setTouchReport(bool enable) {
-    // Both the optical and the ultrasonic path receive their finger events from
-    // the touch driver. Arming /proc/touchpanel/fp_enable for the operation is
-    // what makes the driver report them.
     if (mContext != nullptr && mContext->device() != nullptr) {
         mContext->device()->controlTp(enable);
     }
@@ -341,9 +301,6 @@ ndk::ScopedAStatus BiometricsFpSession::authenticateInternal(
     }
     IFingerprintCore* core = mContext->core();
     const auto setupStart = std::chrono::steady_clock::now();
-    // Select the UI-ready mode before waiting for the previous worker, so this
-    // operation's UI_READY is not dropped while the old AuthenticateFinish is
-    // still unwinding.
     mContext->beginUireadyOperation(true, reuseUiready);
     mContext->waitForWorkIdle();
     if (mContext->common() != nullptr) {
@@ -353,9 +310,6 @@ ndk::ScopedAStatus BiometricsFpSession::authenticateInternal(
     mAcceptNotifications = true;
     core->authenticate(static_cast<uint64_t>(operationId), static_cast<uint32_t>(mUserId));
     core->setWorkMode(WorkMode::Authenticate);
-    // AOSP has already started authentication when the finger arrives. Give
-    // the TA its start command now; the touch path sends it as a fallback if
-    // this did not run.
     core->prepareAuthenticate();
     setTouchReport(true);
     mContext->perf().recordSetup("auth", elapsedUs(setupStart));
@@ -370,8 +324,6 @@ ndk::ScopedAStatus BiometricsFpSession::detectInteraction(
     if (mContext == nullptr || mContext->core() == nullptr) {
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
     }
-    // No TA command here: the group was bound when the session was created and
-    // the detect path only arms the work mode and screen-on touch reporting.
     const auto setupStart = std::chrono::steady_clock::now();
     mContext->beginUireadyOperation(false, false);
     mContext->waitForWorkIdle();
@@ -397,8 +349,6 @@ ndk::ScopedAStatus BiometricsFpSession::enumerateEnrollments() {
     std::vector<uint32_t> fingerIds;
     const int ret = mContext->core()->enumerate(&fingerIds);
     if (ret != 0) {
-        // The framework does not catch service-specific errors from here; report
-        // an empty list and let its records reconcile on the next boot.
         LOG(ERROR) << "BiometricsFpSession: enumeration failed: " << ret;
         fingerIds.clear();
     }
@@ -421,9 +371,6 @@ ndk::ScopedAStatus BiometricsFpSession::removeEnrollments(
     mContext->waitForWorkIdle();
     mAcceptNotifications = true;
     for (int32_t id : enrollmentIds) {
-        // A failed removal must not surface as an exception: the framework does
-        // not catch service-specific errors here and its system server would
-        // restart. The core logs the TA's status.
         mContext->core()->remove(static_cast<uint32_t>(mUserId), static_cast<uint32_t>(id));
     }
     return ndk::ScopedAStatus::ok();
@@ -449,8 +396,6 @@ ndk::ScopedAStatus BiometricsFpSession::getAuthenticatorId() {
 
 ndk::ScopedAStatus BiometricsFpSession::invalidateAuthenticatorId() {
     if (mCallback != nullptr) {
-        // The vendor reports the current id back; the framework records it for
-        // Keystore, so a hardcoded zero would desynchronize its map.
         mCallback->onAuthenticatorIdInvalidated(mAuthenticatorId);
     }
     return ndk::ScopedAStatus::ok();
@@ -472,11 +417,6 @@ ndk::ScopedAStatus BiometricsFpSession::close() {
     mClosed = true;
     mAcceptNotifications = false;
     if (mContext != nullptr && mContext->core() != nullptr) {
-        // Drops the session's work mode, so touches arriving after it do
-        // nothing, then aborts any operation still open in the TA. The vendor
-        // posts the same cancel before it reports the session closed; without
-        // it a user switch can leave the next session's first command in a
-        // stale state.
         mContext->core()->setWorkMode(WorkMode::Idle);
         mContext->core()->cancel();
     }
@@ -488,11 +428,9 @@ ndk::ScopedAStatus BiometricsFpSession::close() {
     }
     setTouchReport(false);
     if (mContext != nullptr) {
-        // Do not let the next session run while this one is still unwinding.
         mContext->waitForWorkIdle();
     }
     if (mContext != nullptr && mContext->notify() != nullptr) {
-        // The worker has finished; detach it before the session closes.
         mContext->notify()->setNotify(nullptr);
     }
     if (mCallback != nullptr) {
@@ -519,11 +457,6 @@ ndk::ScopedAStatus BiometricsFpSession::onPointerUp(int32_t pointerId) {
 }
 
 ndk::ScopedAStatus BiometricsFpSession::onUiReady() {
-    // The framework reports that its overlay view is configured. Optical
-    // capture is gated on the panel driver's UI_READY event instead, which is
-    // the point where the pressed icon and HBM are actually scanning. Treating
-    // the framework callback as equivalent starts the first capture before the
-    // panel has settled.
     return ndk::ScopedAStatus::ok();
 }
 
@@ -531,11 +464,6 @@ ndk::ScopedAStatus BiometricsFpSession::authenticateWithContext(
         int64_t operationId,
         const aidl::android::hardware::biometrics::common::OperationContext& context,
         std::shared_ptr<ICancellationSignal>* out) {
-    // AOSP starts authentication before the finger arrives. Reusing a
-    // pre-touch UI_READY is only valid on local-HBM panels, where the prompt
-    // overlay configures the panel before the touch. Global-HBM panels enable
-    // HBM at touch time, so they must reset and wait for the fresh panel
-    // event. Screen-off and dozing operations never reuse the latch.
     return authenticateInternal(operationId,
                                 shouldReuseUiready(context.displayState), out);
 }
@@ -568,10 +496,6 @@ ndk::ScopedAStatus BiometricsFpSession::onPointerUpWithContext(
 
 ndk::ScopedAStatus BiometricsFpSession::onContextChanged(
         const aidl::android::hardware::biometrics::common::OperationContext& context) {
-    // AOSP starts authentication while the display is dozing. If the display
-    // reaches a state whose overlay/HBM is usable before the finger arrives,
-    // promote reuse; otherwise keep the touch-time reset. Only authentication
-    // operations are allowed to promote reuse.
     if (mContext != nullptr) {
         mContext->updateUireadyDisplayState(
                 shouldReuseUiready(context.displayState));

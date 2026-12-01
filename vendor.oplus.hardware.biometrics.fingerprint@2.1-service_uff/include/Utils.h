@@ -11,8 +11,6 @@
 
 namespace android {
 namespace fingerprint {
-
-// Small stateless helpers shared by the HAL.
 class Utils {
   public:
     Utils() = delete;
@@ -25,7 +23,6 @@ class Utils {
     static bool isMetaMode();
     static bool isFileExist(const std::string& path);
 
-    // Monotonic time in microseconds.
     static uint64_t getTimeUs();
 };
 

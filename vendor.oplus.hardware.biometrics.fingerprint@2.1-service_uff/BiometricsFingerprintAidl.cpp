@@ -33,7 +33,6 @@ using aidl::android::hardware::biometrics::fingerprint::SensorLocation;
 
 namespace android {
 namespace fingerprint {
-
 BiometricsFingerprintAidl::BiometricsFingerprintAidl() : mContext(std::make_unique<HalContext>()) {}
 
 BiometricsFingerprintAidl::~BiometricsFingerprintAidl() {
@@ -82,8 +81,6 @@ ndk::ScopedAStatus BiometricsFingerprintAidl::getSensorProps(std::vector<SensorP
 
     SensorProps props = {};
     props.commonProps.sensorId = 0;
-    // Class 3, as the vendor reports it. CONVENIENCE is not exposed through
-    // the public biometric API at all, so apps could not use the sensor.
     props.commonProps.sensorStrength = SensorStrength::STRONG;
     props.commonProps.maxEnrollmentsPerUser = 5;
     fillComponentInfo(&props);
@@ -95,8 +92,6 @@ ndk::ScopedAStatus BiometricsFingerprintAidl::getSensorProps(std::vector<SensorP
     location.sensorLocationX = config != nullptr ? config->sensorX() : 0;
     location.sensorLocationY = config != nullptr ? config->sensorY() : 0;
     location.sensorRadius = config != nullptr ? config->sensorRadius() : 0;
-    // Like the stock HAL's SensorProps shim: the TA's sensorlocation is off, the
-    // icon location (distance from the bottom edge) centred horizontally is not.
     const int32_t iconLocation =
             android::base::GetIntProperty("persist.vendor.fingerprint.optical.iconlocation", 0);
     std::string modes;
@@ -114,9 +109,6 @@ ndk::ScopedAStatus BiometricsFingerprintAidl::getSensorProps(std::vector<SensorP
     props.supportsNavigationGestures = false;
     props.supportsDetectInteraction = true;
 
-    // The HAL reads the display touches from the driver itself; illumination is
-    // the framework's — its UDFPS dim layer is what the display stack turns
-    // into panel HBM — so it must be told the HAL does not control it.
     const bool udfps = props.sensorType == FingerprintSensorType::UNDER_DISPLAY_OPTICAL ||
                        props.sensorType == FingerprintSensorType::UNDER_DISPLAY_ULTRASONIC;
     props.halHandlesDisplayTouches = udfps;

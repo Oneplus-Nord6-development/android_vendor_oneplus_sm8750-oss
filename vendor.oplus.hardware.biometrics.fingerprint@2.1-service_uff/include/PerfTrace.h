@@ -16,10 +16,6 @@
 
 namespace android {
 namespace fingerprint {
-
-// Opt-in, one-line tracing for a touch operation. Enabled with
-// persist.vendor.fingerprint.perf=1. The disabled path is a few atomic loads
-// and does not change operation flow.
 class PerfTrace {
   public:
     enum class Source {
@@ -27,24 +23,17 @@ class PerfTrace {
         Pointer,
     };
 
-    // Records a touch post even when tracing is disabled, so the per-operation
-    // line can show whether both the kernel and AOSP pointer paths are active.
     void notePost(Source source, bool accepted);
 
-    // Starts a trace for an accepted touch-down.
     void begin(Source source);
 
-    // Records the time since the previous stage marker.
     void mark(const char* stage);
 
-    // Records a TA command round trip while a trace is active.
     void recordTa(uint32_t command, uint64_t durationUs);
 
-    // Records work done before the touch, such as AIDL setup or AuthenticateStart.
     void recordSetup(const char* stage, uint64_t durationUs);
     void clearSetup();
 
-    // Emits the single trace line and ends the trace.
     void finish(int result);
 
     bool active() const { return mActive.load(std::memory_order_relaxed); }

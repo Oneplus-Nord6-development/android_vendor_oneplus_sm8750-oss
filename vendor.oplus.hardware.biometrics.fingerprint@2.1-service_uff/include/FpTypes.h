@@ -6,30 +6,14 @@
 
 #pragma once
 
-/*
- * Shared value types for the OPLUS UFF fingerprint HAL. Numeric values were
- * recovered from the vendor service (see README.md).
- */
-
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 
 namespace android {
 namespace fingerprint {
-
-// Packed hw_auth_token_t the TA returns: version, challenge, user id,
-// authenticator id, authenticator type, timestamp, HMAC (68 bytes plus the
-// leading version byte).
 constexpr size_t kHwAuthTokenSize = 69;
 
-// ---------------------------------------------------------------------------
-// Trusted-application identities
-// ---------------------------------------------------------------------------
-
-// Index into the per-sensor TA table. volkswagen (OnePlus 13) ships the JIIOV
-// `uff_jv` firmware; index 2 is the table entry whose secondary image is
-// `uff_jv0301`.
 enum class TaName : int32_t {
     UffSpi = 0,     // "uff_spi"
     UffGx = 1,      // "uff_gx"
@@ -50,25 +34,14 @@ enum class TaName : int32_t {
     Max = 16,
 };
 
-// Concrete TA image name for a table index.
 std::string_view taNameToString(TaName name);
 
-// Secondary image name for a table entry (empty when the entry has none).
 std::string_view taAltNameToString(TaName name);
-
-// ---------------------------------------------------------------------------
-// Fingerprint working modes
-// ---------------------------------------------------------------------------
 
 enum class WorkMode : int32_t {
     Idle = 0,
-    // Sent to the TA in the capture and get-feature commands; the algorithm
-    // only accepts these two values there.
     Enroll = 2,
     Authenticate = 3,
-    // Keyguard interaction detection: no TA command. A touch-down is reported
-    // as onInteractionDetected() and the framework starts the real
-    // authentication; the value is the vendor's.
     Detect = 17,
 };
 

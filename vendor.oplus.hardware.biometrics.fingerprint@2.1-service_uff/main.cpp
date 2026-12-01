@@ -32,8 +32,6 @@ int main(int /*argc*/, char** /*argv*/) {
     const bool factoryMode = Utils::isFtmMode() || Utils::isMetaMode();
     const int32_t retryCount = factoryMode ? kRetryCountFactory : kRetryCountNormal;
 
-    // The stock HAL publishes both of these unconditionally at startup; the
-    // framework and the OPLUS tooling read them.
     for (const char* key : {"vendor.fingerprint.aidl.support",
                             "persist.vendor.fingerprint.optical.support"}) {
         if (!Utils::setProperty(key, "1")) {

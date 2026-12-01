@@ -10,7 +10,6 @@
 
 namespace android {
 namespace fingerprint {
-
 int FingerprintCommon::waitUiready(int timeoutMs, int64_t* postedAgeUs) {
     std::unique_lock<std::mutex> lock(mMutex);
     if (postedAgeUs != nullptr) {

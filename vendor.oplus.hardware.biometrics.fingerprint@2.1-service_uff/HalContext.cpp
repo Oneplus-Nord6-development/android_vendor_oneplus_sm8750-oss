@@ -18,7 +18,6 @@
 
 namespace android {
 namespace fingerprint {
-
 HalContext::HalContext() = default;
 
 HalContext::~HalContext() {
@@ -48,7 +47,6 @@ int HalContext::selectAndStartTa() {
             continue;
         }
 
-        // Check if firmware exists on disk for this variant
         bool available = false;
         std::string foundPath;
         for (const char* path : kTaFirmwarePaths) {
@@ -94,8 +92,6 @@ void HalContext::onDeviceEvent(const driver::FingerprintMessage& message) {
             }
             break;
         case driver::kEventTpTouchdown:
-            // The capture can block on TA commands and on UI_READY; keep it off
-            // the reader so UI_READY, touch-up and screen events still flow.
             postTouchDown(PerfTrace::Source::Kernel);
             break;
         case driver::kEventTpTouchup:
@@ -109,10 +105,6 @@ void HalContext::onDeviceEvent(const driver::FingerprintMessage& message) {
             }
             break;
         case driver::kEventUiDisappear:
-            // The overlay/HBM for the previous state is gone. Do not let a
-            // screen-on operation consume that stale latch. Do not disable the
-            // operation's reuse mode: an overlay transition can post
-            // UI_DISAPPEAR before the new UI_READY.
             if (mCommon != nullptr) {
                 mCommon->clearUiready();
             }
@@ -170,16 +162,10 @@ void HalContext::disableUireadyReuse() {
 void HalContext::postTouchDown(PerfTrace::Source source) {
     {
         std::lock_guard<std::mutex> lock(mWorkMutex);
-        // Drop a second down while one is queued or running; the framework is
-        // not ready for it and the vendor drops these too.
         if (!mWorkRunning || mTouchPending || mWorkActive) {
             mPerf.notePost(source, false);
             return;
         }
-        // A screen-on authentication keeps the UI_READY posted when its
-        // overlay and HBM were configured. Every other path drops the event:
-        // a screen-off touch wakes the display itself and must wait for the
-        // panel after that wake. UI_DISAPPEAR clears an older overlay's latch.
         if (mCommon != nullptr && !mReuseUiready.load(std::memory_order_relaxed)) {
             mCommon->resetUiready();
         }
@@ -218,9 +204,6 @@ void HalContext::workThreadLoop() {
 
 void HalContext::waitForWorkIdle() {
     std::unique_lock<std::mutex> lock(mWorkMutex);
-    // New session operations call this after setting the work mode: a touch
-    // that was queued but has not started must not run for the next operation.
-    // A touch already in flight is waited for.
     if (!mWorkActive) {
         mTouchPending = false;
     }
@@ -254,9 +237,6 @@ int HalContext::init() {
 
     mConfig->taConfigInit(mCa.get());
 
-    // The driver is switched to the netlink transport here; this is what
-    // delivers touch and UI-ready events. Started unconditionally so a TA
-    // config query failure cannot leave the HAL without input events.
     if (mDevice->startEventLoop(
                 [this](const driver::FingerprintMessage& message) {
                     onDeviceEvent(message);
@@ -277,9 +257,6 @@ int HalContext::init() {
         return -1;
     }
 
-    // Started after the core is initialized; a
-    // touch that arrives in this last instant is dropped by postTouchDown()
-    // rather than dispatched without a core.
     startWorkThread();
 
     mInitialized = true;
@@ -293,8 +270,6 @@ int HalContext::deinit() {
         mDevice->stopEventLoop();
     }
 
-    // Abort whatever the worker is running and wake it if it is waiting for the
-    // UI, then wait for it to leave the core before tearing the rest down.
     if (mCore != nullptr) {
         mCore->setWorkMode(WorkMode::Idle);
         mCore->cancel();

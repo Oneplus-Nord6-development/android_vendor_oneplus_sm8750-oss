@@ -26,18 +26,12 @@
 
 namespace android {
 namespace fingerprint {
-
 using ::aidl::vendor::oplus::hardware::touch::IOplusTouch;
 
 namespace {
 constexpr int32_t kTouchNodeFpEnable = 31;
 constexpr int32_t kTouchNodeFingerprintActive = 185;
 constexpr char kDevicePath[] = "/dev/fingerprint_dev";
-// Touch panel switches, in driver preference order. fingerprint_hal is the
-// kernel HBP interface: bit 0 arms the low-power path for screen-off and bit 1
-// makes the normal touch path emit fingerprint down/up events for screen-on.
-// fingerprint_active only arms the low-power path; fp_enable is the legacy
-// oplus_touchscreen_v2 node.
 constexpr char kFpHalPath[] = "/proc/touchpanel/fingerprint_hal";
 constexpr const char* kTpPaths[] = {
         kFpHalPath,
@@ -45,16 +39,10 @@ constexpr const char* kTpPaths[] = {
         "/proc/touchpanel/fp_enable",
 };
 constexpr size_t kTpValueSize = 2;
-// The touch driver may publish the proc node a little after the HAL starts.
-// Open is attempted once per operation window so the first authentication
-// does not wait indefinitely for a driver that never comes up.
 constexpr int kTpOpenAttempts = 20;
 constexpr useconds_t kTpOpenRetryDelayUs = 5 * 1000;
-// Timeout used only when the wake descriptor cannot be created; with it the
-// reader sleeps until an event or a teardown signal arrives.
 constexpr int kEventPollFallbackTimeoutMs = 100;
 
-// One netlink message: the header the kernel prepends to the payload.
 struct NetlinkMessage {
     struct nlmsghdr header;
     driver::FingerprintMessage message;
@@ -173,8 +161,6 @@ int Device::frameTemperature(int* value) {
 }
 
 int Device::controlTp(bool enable) {
-    // sm8750 has no /proc/touchpanel/fp_enable for the HAL to open: like the
-    // vendor HAL, arm it through the touch service (node 31 = fp_enable).
     return writeTouchNode(kTouchNodeFpEnable, enable);
 }
 
@@ -200,7 +186,6 @@ int Device::writeTouchNode(int32_t node, bool enable) {
 }
 
 int Device::setIrqEnabled(bool enable) {
-    // The driver takes zero and writes its state back into the argument.
     uint32_t value = 0;
     const int ret = ioctlSimple(enable ? driver::kIocEnableIrq : driver::kIocDisableIrq, &value);
     LOG(INFO) << "Device: irq " << (enable ? "enable" : "disable") << " -> " << value;
@@ -300,8 +285,6 @@ int Device::setTpEnabled(bool enable) {
         }
     }
 
-    // The panel is held while the mode is changed, as the vendor service does,
-    // and any touch it latched on the way in is dropped.
     holdWakeLock(true);
     cleanTouchStatus();
 
@@ -309,7 +292,6 @@ int Device::setTpEnabled(bool enable) {
     const bool previousReport = mTpReportEnabled;
     mTpEnabled = enable;
     if (!enable) {
-        // Disarming the low-power path must not leave screen-on reporting on.
         mTpReportEnabled = false;
     }
 
@@ -340,8 +322,6 @@ int Device::setTpReportEnabled(bool enable) {
             mTpReportEnabled = false;
             return 0;
         }
-        // Initial arming may have raced the driver's procfs registration.
-        // Enable both bits now so this operation still gets touches.
         mTpEnabled = true;
     }
 
@@ -357,8 +337,6 @@ int Device::setTpReportEnabled(bool enable) {
     }
 
     if (!isHalTpNode() && enable) {
-        // The initial arm may have picked a legacy node before the driver
-        // registered fingerprint_hal. Retry once before giving up.
         ::close(mTpFd);
         mTpFd = -1;
         mTpPath = nullptr;
@@ -376,7 +354,6 @@ int Device::setTpReportEnabled(bool enable) {
     }
 
     if (!isHalTpNode()) {
-        // No screen-on report to disable on a legacy node.
         mTpReportEnabled = false;
         return 0;
     }
@@ -407,14 +384,9 @@ int Device::startEventLoop(EventCallback callback) {
     if (mFd < 0) {
         return -1;
     }
-    // A failed HAL init attempt can be retried with the reader already running.
     if (mRunning) {
         return 0;
     }
-    // Ask the driver for its netlink transport, then find out which one it
-    // actually took. If the request fails, the internal queue is still a valid
-    // transport, so start the reader rather than leaving the HAL without
-    // events.
     const int netlinkRet = ioctlSimple(driver::kIocNetlinkInit);
     int32_t transport = driver::kTransportInterrupt;
     (void)ioctl(mFd, driver::kIocReadNetlinkValue, &transport);
@@ -425,8 +397,6 @@ int Device::startEventLoop(EventCallback callback) {
         transport = driver::kTransportInterrupt;
     }
 
-    // Breaks the reader out of poll() at teardown; without it the reader would
-    // have to wake on a timer to notice the run flag.
     mWakeFd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (mWakeFd < 0) {
         LOG(WARNING) << "Device: cannot create the wake descriptor: " << strerror(errno);
@@ -448,7 +418,6 @@ void Device::stopEventLoop() {
         const uint64_t value = 1;
         (void)write(mWakeFd, &value, sizeof(value));
     }
-    // Wakes a reader blocked in either transport so it can observe the flag.
     stopWaitFingerprintEvent();
     if (mEventThread.joinable()) {
         mEventThread.join();
@@ -484,9 +453,6 @@ void Device::runNetlinkLoop() {
         return;
     }
 
-    // The driver only unicasts once it has seen a message from this socket: its
-    // receive callback records the sender's port id. Without this registration
-    // it drops every event and recv() blocks forever.
     NetlinkMessage registration = {};
     registration.header.nlmsg_len = sizeof(registration);
     registration.header.nlmsg_pid = getpid();
@@ -510,8 +476,6 @@ void Device::runNetlinkLoop() {
         pfds[1].events = POLLIN;
         pollCount = 2;
     }
-    // Block until there is work; the timeout only exists for the case where no
-    // wake descriptor could be created.
     const int pollTimeout = (mWakeFd >= 0) ? -1 : kEventPollFallbackTimeoutMs;
 
     while (mRunning) {

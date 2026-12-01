@@ -27,15 +27,11 @@
 
 namespace android {
 namespace fingerprint {
-
 namespace {
 constexpr char kCaliPath[] = "/mnt/vendor/persist/fingerprint/fingerprint_cali.bin";
 constexpr uint32_t kCaliChunk = 0x100000;
-// Panel node the vendor's factory test reads the maximum brightness from; the
-// authenticate start passes it to the TA, which uses it to tune the capture.
 constexpr char kMaxBrightnessPath[] = "/sys/kernel/oplus_display/max_brightness";
 
-// Read once and kept: the vendor caches this in its factory-test state at init.
 uint32_t panelMaxBrightness() {
     static const uint32_t value = [] {
         std::ifstream in(kMaxBrightnessPath);
@@ -150,7 +146,6 @@ int IFingerprintCore::enroll(const std::array<uint8_t, kHwAuthTokenSize>& token,
     auto request = makeRequest(TaCmd::Enroll, 0xc8);
     writeU32(request, 0x30, groupId);
     memcpy(request.data() + 0x35, token.data(), token.size());
-    // The sm8750 enroll command carries the framework timeout at +0x7c.
     writeU32(request, 0x7c, timeoutMs);
     return sendTa(request);
 }
@@ -170,8 +165,6 @@ int IFingerprintCore::enrollImage(int32_t* acquiredInfo, uint32_t* fid, int32_t*
         *acquiredInfo = acquired;
     }
     if (fid != nullptr) {
-        // The TA stores the enrollment id at +0x84 (the vendor's session takes
-        // the high word of its 64-bit result id, which is this same value).
         *fid = readU32(request, 0x84);
     }
     if (remaining != nullptr) {
@@ -194,9 +187,6 @@ int IFingerprintCore::enrollFinish() {
 }
 
 int IFingerprintCore::postEnroll() {
-    // Closes the enroll operation inside the algorithm. The vendor sends it
-    // right after the template is saved, before the framework is told the
-    // enrollment is complete.
     auto request = makeRequest(TaCmd::PostEnroll, 0x80);
     return sendTa(request);
 }
@@ -251,10 +241,6 @@ int IFingerprintCore::captureImg(WorkMode mode, uint32_t retryIndex, CaptureResu
         return ret;
     }
 
-    // A tap that ends while the TA is capturing makes it ask for the finger-lift
-    // status; it then has to see the capture again before it settles on a
-    // result. Run the exchange the way the vendor does: transmit, and only run
-    // the capture once more if the TA asked for it.
     if (request[0x95] != 0) {
         int32_t askedToRetry = 0;
         if (transTouchUpStatusAndFinish(&askedToRetry) == 0 && askedToRetry != 0) {
@@ -280,8 +266,6 @@ int IFingerprintCore::captureImg(WorkMode mode, uint32_t retryIndex, CaptureResu
 
 int IFingerprintCore::transTouchUpStatusAndFinish(int32_t* retry) {
     auto request = makeRequest(TaCmd::TouchUpStatus, 0x188);
-    // +0x6c tells the TA whether a touch message is still queued for this press.
-    // Ours are handled inline, so there never is one; the field stays zero.
     const int ret = sendTa(request);
     if (retry != nullptr) {
         *retry = request[0x10d];
@@ -291,8 +275,6 @@ int IFingerprintCore::transTouchUpStatusAndFinish(int32_t* retry) {
 
 int IFingerprintCore::authenticate(uint64_t operationId, uint32_t groupId) {
     auto request = makeRequest(TaCmd::Authenticate, 0x88);
-    // Offsets recovered from the disassembly: +0x30 group, +0x38 operation id,
-    // +0x40 scenario flag (always zero on this build).
     writeU32(request, 0x30, groupId);
     memcpy(request.data() + 0x38, &operationId, sizeof(operationId));
     return sendTa(request);
@@ -304,8 +286,6 @@ int IFingerprintCore::prepareAuthenticate() {
 
 int IFingerprintCore::authenticateStart(int32_t* result) {
     auto request = makeRequest(TaCmd::AuthenticateStart, 0xa0);
-    // Offsets recovered from the disassembly: +0x44 flag, +0x48 temperature,
-    // +0x58 backlight brightness.
     writeU32(request, 0x44, 1);
     writeU32(request, 0x48, static_cast<uint32_t>(mTemperature));
     writeU32(request, 0x58, panelMaxBrightness());
@@ -328,8 +308,6 @@ int IFingerprintCore::authenticateCompare(uint32_t authType, int32_t* fingerId, 
         *result = readI32(request, 0x54);
     }
     if (ret == 0 && token != nullptr && 0x88 + token->size() <= request.size()) {
-        // The TA appends the packed hw_auth_token_t after the result fields;
-        // the vendor's authenticateCompare copies the same block (offset 0x88).
         memcpy(token->data(), request.data() + 0x88, token->size());
     }
     return ret;
@@ -352,9 +330,6 @@ int IFingerprintCore::enumerate(std::vector<uint32_t>* fingerIds) {
     if (ret != 0) {
         return ret;
     }
-    // Count at +0x80, then the ids as 4-byte values; the framework reconciles
-    // these against what it has stored, so they have to be exactly the ids the
-    // enroll reported (both come from the same TA field).
     const uint32_t count = readU32(request, 0x80);
     if (fingerIds != nullptr) {
         fingerIds->clear();
@@ -403,8 +378,6 @@ int IFingerprintCore::remove(uint32_t groupId, uint32_t fingerId) {
 }
 
 int IFingerprintCore::setWorkMode(WorkMode mode) {
-    // Arming an operation clears the previous cancellation; leaving the mode
-    // keeps it, so a cancel that lands before the touch still stops the worker.
     if (mode != WorkMode::Idle) {
         mCancelled = false;
     }
@@ -414,8 +387,6 @@ int IFingerprintCore::setWorkMode(WorkMode mode) {
 
 int IFingerprintCore::doTouchDownEvent() {
     if (mWorkMode == WorkMode::Detect) {
-        // The keyguard only wants to know that a finger is there; the real
-        // authentication is started by the framework after this callback.
         if (mNotify != nullptr) {
             mNotify->notifyInteractionDetected();
         }
@@ -445,9 +416,6 @@ void IFingerprintCore::reportError(int32_t error) {
 
 int IFingerprintCore::cancel() {
     mCancelled = true;
-    // The TA has to be told as well: an abort that only stops the HAL locally
-    // leaves the algorithm in the aborted operation's state, and every later
-    // enroll or authenticate touch is rejected.
     auto request = makeRequest(TaCmd::Cancel, 0x30);
     return sendTa(request);
 }

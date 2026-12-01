@@ -23,26 +23,17 @@
 
 namespace android {
 namespace fingerprint {
-
 namespace {
 constexpr char kCaliSerialPath[] = "/mnt/vendor/persist/fingerprint/fp_cali_serial_number.txt";
 constexpr char kLcdInfoPath[] = "/proc/devinfo/lcd";
 constexpr char kHalVersion[] = "UFF V1.0.0.0";
 
-/*
- * Layout of the TA base configuration (cmd 0x834). The TA reads the project,
- * panel and lock-state identifiers as fixed 32-byte fields. +0x20 carries a
- * single state byte that the vendor only ever fills from a TA query performed
- * after this command, and +0x70 is never written on any path, so both are sent
- * zero exactly as the vendor does on the first configuration.
- */
 constexpr size_t kBaseConfigSize = 0xb0;
 constexpr size_t kBaseConfigProjectOffset = 0x30;
 constexpr size_t kBaseConfigLcdOffset = 0x50;
 constexpr size_t kBaseConfigLockStateOffset = 0x90;
 constexpr size_t kBaseConfigFieldSize = 0x20;
 
-// Copies a string into one of the base configuration's fixed 32-byte fields.
 void writeField(std::vector<uint8_t>& buffer, size_t offset, const std::string& value) {
     const size_t length = std::min(value.size(), kBaseConfigFieldSize);
     if (offset + length <= buffer.size()) {
@@ -50,7 +41,6 @@ void writeField(std::vector<uint8_t>& buffer, size_t offset, const std::string& 
     }
 }
 
-// Reads the NUL-terminated value of a config-field response (offset 0x38).
 std::string fieldString(const std::vector<uint8_t>& buffer, size_t maxLength = 0x20) {
     const char* text = reinterpret_cast<const char*>(buffer.data() + 0x38);
     return std::string(text, strnlen(text, maxLength));
@@ -62,11 +52,6 @@ void publishProperty(const char* key, const std::string& value) {
     }
 }
 
-/*
- * Panel identifier the TA matches its per-panel data on: the uppercased
- * /proc/devinfo/lcd contents starting at the first recognised panel keyword.
- * A SAMSUNG panel is identified by its model rather than by the vendor name.
- */
 std::string readLcdType() {
     std::ifstream in(kLcdInfoPath, std::ios::binary);
     if (!in.is_open()) {
@@ -101,8 +86,6 @@ std::string readLcdType() {
     return pos == std::string::npos ? std::string() : info.substr(pos);
 }
 
-// The TA keys its per-project data off this. ro.separate.soft is authoritative;
-// ro.boot.prjname is only a fallback for when it is absent or a placeholder.
 std::string readProjectName() {
     std::string project = Utils::getProperty("ro.separate.soft", "");
     if (project.empty() || project.front() == '0') {
@@ -118,8 +101,6 @@ int FingerprintConfig::init() {
     const auto location =
             Utils::getProperty("persist.vendor.fingerprint.optical.sensorlocation", "");
     if (!location.empty()) {
-        // The TA separates the pair with a double colon ("720::2353"); Tokenize
-        // skips the empty field, so Y is the second token.
         const auto parts = android::base::Tokenize(location, ":");
         if (parts.size() >= 2) {
             mSensorX = std::atoi(parts[0].c_str());
@@ -134,8 +115,6 @@ int FingerprintConfig::init() {
         mSensorRadius = std::atoi(size.c_str()) / 2;
     }
 
-    // The vendor publishes the HAL version for the rest of the stack to read;
-    // nothing else writes this property.
     mVersion = kHalVersion;
     if (!Utils::setProperty("persist.vendor.fingerprint.version", mVersion)) {
         LOG(WARNING) << "FingerprintConfig: failed to set persist.vendor.fingerprint.version";
@@ -150,7 +129,6 @@ int FingerprintConfig::init() {
 }
 
 int32_t FingerprintConfig::sensorTypeEnum() const {
-    // Ordering follows FingerprintSensorType.
     if (mSensorType == "ultrasonic") {
         return 2;  // UNDER_DISPLAY_ULTRASONIC
     }
@@ -209,9 +187,6 @@ int FingerprintConfig::taConfigInit(FpCa* ca) {
         return -1;
     }
 
-    // Base configuration (cmd 0x834, module 2). The TA identifies the panel from
-    // the project and LCD fields, and takes the lock state as the raw
-    // ro.boot.vbmeta.device_state string rather than as a boolean.
     std::vector<uint8_t> base(kBaseConfigSize, 0);
     writeU32(base, 0x00, kModuleFingerprint);
     writeU32(base, 0x04, static_cast<uint32_t>(TaCmd::SetBaseConfig));
@@ -227,7 +202,6 @@ int FingerprintConfig::taConfigInit(FpCa* ca) {
         return ret;
     }
 
-    // Query the individual TA configuration fields (cmd 0x835).
     auto query = [ca](TaConfigField selector, uint32_t length, std::vector<uint8_t>* out) -> int {
         std::vector<uint8_t> buffer(0x240, 0);
         writeU32(buffer, 0x00, kModuleFingerprint);
@@ -239,15 +213,11 @@ int FingerprintConfig::taConfigInit(FpCa* ca) {
         return result;
     };
 
-    // These lengths are the TA's own field sizes; asking for more is rejected
-    // with a non-zero status.
     std::vector<uint8_t> response;
     if (query(TaConfigField::TaLogBufLen, 4, &response) == 0) {
         const uint32_t logLength = readU32(response, 0x38);
         const bool keepTaLog =
                 android::base::GetBoolProperty("persist.vendor.fingerprint.talog", false);
-        // The log area is not consumed unless talog tracing is enabled. Send
-        // no trailing buffer on the normal path.
         const uint32_t usedLength = keepTaLog ? logLength : 0;
         LOG(INFO) << "FingerprintConfig: TA log buffer " << logLength << " bytes, using "
                   << usedLength;
@@ -262,10 +232,6 @@ int FingerprintConfig::taConfigInit(FpCa* ca) {
         publishProperty("persist.vendor.fingerprint.brightness.strategy", fieldString(response));
     }
 
-    // The TA also carries the sensor identity and geometry. Publish it the way
-    // the vendor's FingerprintConfig::setIconType() does, and apply the same
-    // mapping the LineageOS SensorProps shim used, so the reported geometry is
-    // correct even when the persist partition holds no stock values.
     std::string sensorType;
     if (query(TaConfigField::SensorType, 0x20, &response) == 0) {
         sensorType = fieldString(response);

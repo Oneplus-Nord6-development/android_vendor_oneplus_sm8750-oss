@@ -17,9 +17,6 @@
 
 namespace android {
 namespace fingerprint {
-
-// Cancellation token handed back to the framework. Reproduces the
-// ICancellationSignal implementation used by the vendor HAL.
 class CancellationSignal : public aidl::android::hardware::biometrics::common::BnCancellationSignal {
   public:
     explicit CancellationSignal(std::function<void()> onCancel);
