@@ -15,6 +15,10 @@
 #include "Utils.h"
 
 #include <android-base/logging.h>
+#include <linux/sched.h>
+#include <linux/sched/types.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 namespace android {
 namespace fingerprint {
@@ -176,6 +180,16 @@ void HalContext::postTouchDown(PerfTrace::Source source) {
     mWorkCond.notify_one();
 }
 
+void HalContext::setUclampMin(uint32_t value) {
+    struct sched_attr attr = {};
+    attr.size = sizeof(attr);
+    attr.sched_flags = SCHED_FLAG_KEEP_ALL | SCHED_FLAG_UTIL_CLAMP_MIN;
+    attr.sched_util_min = value;
+    if (syscall(__NR_sched_setattr, 0, &attr, 0) != 0) {
+        PLOG(WARNING) << "HalContext: cannot set uclamp.min " << value;
+    }
+}
+
 void HalContext::workThreadLoop() {
     for (;;) {
         {
@@ -187,10 +201,12 @@ void HalContext::workThreadLoop() {
             mWorkActive = true;
         }
         mPerf.mark("worker");
+        setUclampMin(1024);
         int result = 0;
         if (mCore != nullptr) {
             result = mCore->doTouchDownEvent();
         }
+        setUclampMin(0);
         mPerf.mark("core");
         mPerf.finish(result);
         {

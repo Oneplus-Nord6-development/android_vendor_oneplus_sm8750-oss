@@ -61,6 +61,7 @@ class HalContext {
 
     void startWorkThread();
     void stopWorkThread();
+    void setUclampMin(uint32_t value);
     void workThreadLoop();
 
     std::unique_ptr<FpCa> mCa;
