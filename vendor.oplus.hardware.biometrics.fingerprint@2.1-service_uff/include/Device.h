@@ -41,12 +41,9 @@ class Device {
     int battTemperature(int* value);
     int frameTemperature(int* value);
 
-    // sm8750 JIIOV path: arms the touch driver's fingerprint reporting for the
-    // duration of an operation (/proc/touchpanel/fp_enable).
+    // Arms the touch driver's fingerprint reporting for an operation (fp_enable)
+    // and flags the finger as active, both through the vendor touch service.
     int controlTp(bool enable);
-    // The vendor flags the finger as active through its touch AIDL service.
-    // That service is optional; without it the touch node above is enough, so
-    // this is a logged no-op.
     int setFpActiveFlag(bool active);
 
     // Arms or disarms the touch interrupt lines. The driver does not report any
@@ -72,6 +69,7 @@ class Device {
 
   private:
     int ioctlSimple(unsigned long request, void* arg = nullptr);
+    int writeTouchNode(int32_t node, bool enable);
     // Opens the active touch driver's fingerprint control node. Requires
     // mTpMutex to be held.
     int openTpNodeLocked();

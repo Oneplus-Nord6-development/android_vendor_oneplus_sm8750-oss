@@ -55,6 +55,7 @@ cc_binary {
         "libcutils",
         "libdmabufheap",
         "liblog",
+        "vendor.oplus.hardware.touch-V1-ndk",
     ],
 
     cpp_std: "c++20",

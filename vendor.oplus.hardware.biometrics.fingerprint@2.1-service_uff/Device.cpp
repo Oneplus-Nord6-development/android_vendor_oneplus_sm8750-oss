@@ -18,12 +18,20 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <utility>
+
+#include <aidl/vendor/oplus/hardware/touch/IOplusTouch.h>
+#include <android/binder_manager.h>
 
 namespace android {
 namespace fingerprint {
 
+using ::aidl::vendor::oplus::hardware::touch::IOplusTouch;
+
 namespace {
+constexpr int32_t kTouchNodeFpEnable = 31;
+constexpr int32_t kTouchNodeFingerprintActive = 185;
 constexpr char kDevicePath[] = "/dev/fingerprint_dev";
 // Touch panel switches, in driver preference order. fingerprint_hal is the
 // kernel HBP interface: bit 0 arms the low-power path for screen-off and bit 1
@@ -165,28 +173,29 @@ int Device::frameTemperature(int* value) {
 }
 
 int Device::controlTp(bool enable) {
-    // The sm8750 UFF touch stack takes a single enable flag, not the HBP
-    // bitmask: "1" lets the touch driver report fingerprint down/up events for
-    // the current operation, "0" stops it.
-    const int fd = ::open("/proc/touchpanel/fp_enable", O_WRONLY | O_CLOEXEC);
-    if (fd < 0) {
-        LOG(WARNING) << "Device: cannot open /proc/touchpanel/fp_enable: " << strerror(errno);
-        return -1;
-    }
-    const char value[2] = {enable ? '1' : '0', '\0'};
-    const ssize_t written = ::write(fd, value, 2);
-    ::close(fd);
-    if (written != 2) {
-        LOG(WARNING) << "Device: cannot set fingerprint touch reporting: " << strerror(errno);
-        return -1;
-    }
-    LOG(INFO) << "Device: fingerprint touch reporting " << (enable ? "on" : "off");
-    return 0;
+    // sm8750 has no /proc/touchpanel/fp_enable for the HAL to open: like the
+    // vendor HAL, arm it through the touch service (node 31 = fp_enable).
+    return writeTouchNode(kTouchNodeFpEnable, enable);
 }
 
 int Device::setFpActiveFlag(bool active) {
-    LOG(VERBOSE) << "Device: fp active flag " << (active ? 1 : 0)
-                 << " (touch AIDL not present)";
+    return writeTouchNode(kTouchNodeFingerprintActive, active);
+}
+
+int Device::writeTouchNode(int32_t node, bool enable) {
+    static std::shared_ptr<IOplusTouch> touch;
+    if (touch == nullptr) {
+        touch = IOplusTouch::fromBinder(ndk::SpAIBinder(AServiceManager_checkService(
+                (std::string(IOplusTouch::descriptor) + "/default").c_str())));
+    }
+    int32_t result = -1;
+    if (touch == nullptr ||
+        !touch->touchWriteNodeFile(0, node, enable ? "1" : "0", &result).isOk() || result < 0) {
+        LOG(WARNING) << "Device: touch node " << node << " write failed: " << result;
+        touch = nullptr;
+        return -1;
+    }
+    LOG(INFO) << "Device: touch node " << node << " = " << enable;
     return 0;
 }
 
