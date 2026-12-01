@@ -17,7 +17,13 @@
 #include <aidl/android/hardware/biometrics/common/SensorStrength.h>
 #include <aidl/android/hardware/biometrics/fingerprint/SensorLocation.h>
 
+#include <android-base/file.h>
+#include <android-base/properties.h>
+#include <android-base/strings.h>
 #include <unistd.h>
+
+#include <cstdio>
+#include <string>
 
 using aidl::android::hardware::biometrics::common::CommonProps;
 using aidl::android::hardware::biometrics::common::ComponentInfo;
@@ -89,6 +95,20 @@ ndk::ScopedAStatus BiometricsFingerprintAidl::getSensorProps(std::vector<SensorP
     location.sensorLocationX = config != nullptr ? config->sensorX() : 0;
     location.sensorLocationY = config != nullptr ? config->sensorY() : 0;
     location.sensorRadius = config != nullptr ? config->sensorRadius() : 0;
+    // Like the stock HAL's SensorProps shim: the TA's sensorlocation is off, the
+    // icon location (distance from the bottom edge) centred horizontally is not.
+    const int32_t iconLocation =
+            android::base::GetIntProperty("persist.vendor.fingerprint.optical.iconlocation", 0);
+    std::string modes;
+    int32_t width = 0, height = 0;
+    if (iconLocation > 0 &&
+        android::base::ReadFileToString("/sys/class/drm/card0-DSI-1/modes", &modes)) {
+        const auto lines = android::base::Split(android::base::Trim(modes), "\n");
+        if (sscanf(lines.back().c_str(), "%dx%d", &width, &height) == 2) {
+            location.sensorLocationX = width / 2;
+            location.sensorLocationY = height - iconLocation;
+        }
+    }
     props.sensorLocations = {location};
 
     props.supportsNavigationGestures = false;
